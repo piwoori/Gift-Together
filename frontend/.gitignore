@@ -1,0 +1,8 @@
+# Dependencies and generated Next.js/TypeScript files
+/node_modules/
+/.next/
+/next-env.d.ts
+*.tsbuildinfo
+
+# Test reports
+/coverage/

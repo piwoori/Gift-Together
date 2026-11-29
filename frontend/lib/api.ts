@@ -1,14 +1,14 @@
-import { getAccessToken, logout } from "@/lib/auth";
+import { getAuthSession, invalidateAuthSession } from "@/lib/auth";
 
 export async function apiFetch(
     path: string,
     options: RequestInit = {}
 ): Promise<Response> {
-    const token = getAccessToken();
+    const session = getAuthSession();
     const headers = new Headers(options.headers);
 
-    if (token) {
-        headers.set("Authorization", `Bearer ${token}`);
+    if (session) {
+        headers.set("Authorization", `Bearer ${session.token}`);
     }
 
     const response = await fetch(path, {
@@ -17,17 +17,11 @@ export async function apiFetch(
         cache: "no-store",
     });
 
-    // JWT가 만료되었거나 유효하지 않은 경우
-    if (response.status === 401 && token && typeof window !== "undefined") {
-
-        logout();
-
-        const currentPath =
-            window.location.pathname + window.location.search;
-
-        const loginUrl = `/login?next=${encodeURIComponent(currentPath)}`;
-
-        window.location.replace(loginUrl);
+    if (response.status === 401 && session) {
+        await invalidateAuthSession(session, () => {
+            const { pathname, search, hash } = window.location;
+            window.location.replace(`/login?next=${encodeURIComponent(pathname + search + hash)}`);
+        });
     }
 
     return response;

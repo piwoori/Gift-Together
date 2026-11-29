@@ -4,6 +4,7 @@ package com.gifttogether.auth.service;
 import com.gifttogether.auth.dto.LoginRequest;
 import com.gifttogether.auth.dto.LoginResponse;
 import com.gifttogether.auth.jwt.JwtTokenProvider;
+import com.gifttogether.auth.limit.AuthRateLimiter;
 import com.gifttogether.auth.dto.SignupRequest;
 import com.gifttogether.auth.dto.SignupResponse;
 import com.gifttogether.user.domain.User;
@@ -24,6 +25,7 @@ public class AuthService {
     private final JwtTokenProvider jwtTokenProvider;
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final AuthRateLimiter rateLimiter;
 
     @Transactional
     public SignupResponse signup(SignupRequest request) {
@@ -56,10 +58,11 @@ public class AuthService {
 
 
     @Transactional(readOnly = true)
-    public LoginResponse login(LoginRequest request) {
+    public LoginResponse login(LoginRequest request, String source) {
 
         String email = request.email().trim().toLowerCase();
 
+        rateLimiter.checkLoginAccount(source, email);
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResponseStatusException(
                         UNAUTHORIZED,

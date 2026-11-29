@@ -1,5 +1,8 @@
 package com.gifttogether.common.exception;
 
+import com.gifttogether.auth.limit.AuthRateLimiter.RateLimited;
+import com.gifttogether.auth.limit.AuthRequestSource.UnverifiedSource;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -8,6 +11,22 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(RateLimited.class)
+    public ResponseEntity<ErrorResponse> handleRateLimited(RateLimited e) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(e.retryAfter()))
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(new ErrorResponse("RATE_LIMITED", "잠시 후 다시 시도해 주세요."));
+    }
+
+    @ExceptionHandler(UnverifiedSource.class)
+    public ResponseEntity<ErrorResponse> handleUnverifiedSource() {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(new ErrorResponse("AUTH_SOURCE_UNVERIFIED", "인증 요청의 출처를 확인할 수 없습니다."));
+    }
+
 
     @ExceptionHandler(FundingNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleFundingNotFound(

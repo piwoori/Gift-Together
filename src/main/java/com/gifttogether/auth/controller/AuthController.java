@@ -6,6 +6,7 @@ import com.gifttogether.auth.dto.SignupResponse;
 import com.gifttogether.auth.dto.LoginRequest;
 import com.gifttogether.auth.dto.LoginResponse;
 import com.gifttogether.auth.service.AuthService;
+import com.gifttogether.auth.limit.AuthLimitConfiguration;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -33,9 +34,10 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<LoginResponse> login(
-            @Valid @RequestBody LoginRequest request
+            @Valid @RequestBody LoginRequest request,
+            @RequestAttribute(AuthLimitConfiguration.SOURCE) String source
     ) {
-        return ResponseEntity.ok(authService.login(request));
+        return ResponseEntity.ok(authService.login(request, source));
     }
 
 }

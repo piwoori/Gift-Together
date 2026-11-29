@@ -50,7 +50,7 @@ class DeploymentProfilePostgresTest {
                         "--spring.flyway.user=" + POSTGRES.getUsername(),
                         "--spring.flyway.password=" + POSTGRES.getPassword(),
                         "--jwt.secret=" + Base64.getEncoder().encodeToString(new byte[32]),
-                        "--server.address=127.0.0.1", "--server.port=0")) {
+                        "--auth.source.mode=direct", "--server.address=127.0.0.1", "--server.port=0")) {
             String base = "http://127.0.0.1:" + context.getWebServer().getPort();
             assertThat(context.getBeansOfType(InMemoryUserDetailsManager.class)).isEmpty();
             assertThat(context.getEnvironment().getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
