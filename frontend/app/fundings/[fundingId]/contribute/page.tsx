@@ -6,7 +6,7 @@ import { apiFetch } from "@/lib/api";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/app/components/AuthProvider";
-import { getCurrentUserId } from "@/lib/auth";
+import { getAuthSession, getCurrentUserId, isCurrentAuthSession, withAuthSessionLock } from "@/lib/auth";
 import {
     clearResolvedContributionAttempt,
     contributionStorageKey,
@@ -30,22 +30,18 @@ type FundingInfo = {
 
 export default function ContributePage() {
     const { fundingId } = useParams<{ fundingId: string }>();
-    const { userId, isReady, refreshAuth } = useAuth();
+    const { userId, isReady, sessionId } = useAuth();
 
-    useEffect(() => {
-        window.addEventListener("storage", refreshAuth);
-        return () => window.removeEventListener("storage", refreshAuth);
-    }, [refreshAuth]);
-
-    return <ContributionForm key={`${userId}:${fundingId}`}
-                             fundingId={fundingId} userId={userId} authReady={isReady} />;
+    return <ContributionForm key={`${userId}:${sessionId}:${fundingId}`}
+                             fundingId={fundingId} userId={userId} sessionId={sessionId} authReady={isReady} />;
 }
 
 const unknownMessage = "참여 결과를 아직 확인할 수 없습니다. 같은 요청으로 다시 확인해 주세요.";
 
-function ContributionForm({ fundingId, userId, authReady }: {
+function ContributionForm({ fundingId, userId, sessionId, authReady }: {
     fundingId: string;
     userId: number | null;
+    sessionId: string | null;
     authReady: boolean;
 }) {
     const router = useRouter();
@@ -165,8 +161,9 @@ function ContributionForm({ fundingId, userId, authReady }: {
     async function processAttempt(action: "submit" | "lookup") {
         if (!ready || completedRequest.current) return;
 
-        const currentUser = getCurrentUserId();
-        if (currentUser !== userId || !storageKey) {
+        const session = getAuthSession();
+        const currentUser = getCurrentUserId(session?.token ?? null);
+        if (!session || session.id !== sessionId || currentUser !== userId || !storageKey) {
             if (currentUser === null) {
                 router.push(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
             } else {
@@ -207,13 +204,16 @@ function ContributionForm({ fundingId, userId, authReady }: {
             setLoading(true);
             setError("");
 
-            const result = await (action === "lookup" ? lookupContributionAttempt : sendContributionAttempt)(
-                apiFetch, fundingId, pending
-            );
-            const activeAccount = mounted.current && getCurrentUserId() === userId;
-
-            if (!clearResolvedContributionAttempt(sessionStorage, storageKey, pending, result)) {
-                if (activeAccount) {
+            const started = await withAuthSessionLock(() => {
+                if (!mounted.current || !isCurrentAuthSession(session)) return null;
+                const send = action === "lookup" ? lookupContributionAttempt : sendContributionAttempt;
+                return { response: send(apiFetch, fundingId, pending) };
+            });
+            if (!started) return;
+            const result = await started.response;
+            await withAuthSessionLock(() => {
+                if (!mounted.current || !isCurrentAuthSession(session)) return;
+                if (!clearResolvedContributionAttempt(sessionStorage, storageKey, pending, result)) {
                     if (result.kind === "conflict" || result.kind === "mismatch") {
                         setError("저장된 요청과 서버의 요청 정보가 일치하지 않습니다. 기존 요청을 보관했습니다. 펀딩 상세에서 내 참여 내역을 확인해 주세요.");
                     } else if (result.kind === "not-found") {
@@ -221,32 +221,33 @@ function ContributionForm({ fundingId, userId, authReady }: {
                     } else {
                         setError(unknownMessage);
                     }
+                    return;
                 }
-                return;
-            }
 
-            if (!activeAccount) return;
-            setAttempt(null);
+                setAttempt(null);
 
-            if (result.kind === "completed") {
-                completedRequest.current = true;
-                setCompleted(true);
-                router.push(`/fundings/${fundingId}`);
-                router.refresh();
-                return;
-            }
-            if (result.kind === "rejected") {
-                setError(result.message);
-            } else {
-                setError("모의 결제에 실패했습니다. 다시 참여할 수 있습니다.");
-            }
-            setFundingLoading(true);
-            setFundingRevision((revision) => revision + 1);
+                if (result.kind === "completed") {
+                    completedRequest.current = true;
+                    setCompleted(true);
+                    router.push(`/fundings/${fundingId}`);
+                    router.refresh();
+                    return;
+                }
+                if (result.kind === "rejected") {
+                    setError(result.message);
+                } else {
+                    setError("모의 결제에 실패했습니다. 다시 참여할 수 있습니다.");
+                }
+                setFundingLoading(true);
+                setFundingRevision((revision) => revision + 1);
+            });
         } catch {
-            setError("참여 요청을 저장하거나 정리할 수 없습니다. 브라우저 저장소를 확인해 주세요.");
+            if (mounted.current && isCurrentAuthSession(session)) {
+                setError("참여 요청을 저장하거나 정리할 수 없습니다. 브라우저 저장소를 확인해 주세요.");
+            }
         } finally {
             submitting.current = false;
-            setLoading(false);
+            if (mounted.current && isCurrentAuthSession(session)) setLoading(false);
         }
     }
 

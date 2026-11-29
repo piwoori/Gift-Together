@@ -5,18 +5,13 @@ import { useAuth } from "../components/AuthProvider";
 import { useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { loginReturnPath } from "@/lib/login-return";
 import { login, saveAccessToken } from "@/lib/auth";
 
 function LoginForm() {
     const router = useRouter();
     const searchParams = useSearchParams();
     const { refreshAuth } = useAuth();
-
-    const requestedNext = searchParams.get("next");
-    const nextPath =
-        requestedNext?.startsWith("/") && !requestedNext.startsWith("//")
-            ? requestedNext
-            : "/fundings";
 
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
@@ -31,10 +26,10 @@ function LoginForm() {
         try {
             const response = await login({ email, password });
 
-            saveAccessToken(response.accessToken);
+            await saveAccessToken(response.accessToken);
             refreshAuth();
 
-            router.replace(nextPath);
+            router.replace(loginReturnPath(searchParams.get("next"), window.location.origin));
         } catch (error) {
             setError(
                 error instanceof Error

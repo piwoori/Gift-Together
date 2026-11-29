@@ -9,7 +9,9 @@ import {
     type ReactNode,
 } from "react";
 import {
-    getAccessToken,
+    AUTH_CHANGE,
+    getAuthSession,
+    migrateAuthSession,
     getCurrentUserId,
     logout,
 } from "@/lib/auth";
@@ -19,39 +21,46 @@ type AuthContextType = {
     isLoggedIn: boolean;
     isReady: boolean;
     refreshAuth: () => void;
-    signOut: () => void;
+    signOut: () => Promise<void>;
+    sessionId: string | null;
 };
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
     const [userId, setUserId] = useState<number | null>(null);
+    const [sessionId, setSessionId] = useState<string | null>(null);
     const [isReady, setIsReady] = useState(false);
 
     const refreshAuth = useCallback(() => {
-        const token = getAccessToken();
-        setUserId(token ? getCurrentUserId() : null);
+        const session = getAuthSession();
+        setSessionId(session?.id ?? null);
+        setUserId(getCurrentUserId(session?.token ?? null));
         setIsReady(true);
     }, []);
 
     useEffect(() => {
-        const timeout = window.setTimeout(refreshAuth, 0);
-        return () => window.clearTimeout(timeout);
+        const sync = () => { void migrateAuthSession().then(refreshAuth, refreshAuth); };
+        const timer = window.setTimeout(sync, 0);
+        window.addEventListener("storage", sync);
+        window.addEventListener(AUTH_CHANGE, refreshAuth);
+        return () => {
+            window.clearTimeout(timer);
+            window.removeEventListener("storage", sync);
+            window.removeEventListener(AUTH_CHANGE, refreshAuth);
+        };
     }, [refreshAuth]);
 
-    const signOut = useCallback(() => {
-        logout();
-        setUserId(null);
-    }, []);
 
     return (
         <AuthContext.Provider
             value={{
                 userId,
+                sessionId,
                 isLoggedIn: userId !== null,
                 isReady,
                 refreshAuth,
-                signOut,
+                signOut: logout,
             }}
         >
             {children}

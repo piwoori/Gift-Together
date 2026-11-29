@@ -9,8 +9,8 @@ export default function Header() {
     const router = useRouter();
     const { isLoggedIn, isReady, signOut } = useAuth();
 
-    function handleLogout() {
-        signOut();
+    async function handleLogout() {
+        await signOut();
         router.push("/");
         router.refresh();
     }
