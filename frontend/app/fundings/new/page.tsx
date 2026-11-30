@@ -3,6 +3,7 @@
 
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
+import { codePointLength, FUNDING_MESSAGE_LIMIT, fundingMessageTooLong } from "@/lib/input-validation";
 import { isFundingBeforeDeadline } from "@/lib/deadline";
 import { useSearchParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -43,6 +44,7 @@ function FundingCreateForm() {
 
     const [expiredAt, setExpiredAt] = useState("");
     const [message, setMessage] = useState("");
+    const messageTooLong = fundingMessageTooLong(message);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
 
@@ -108,6 +110,11 @@ function FundingCreateForm() {
 
         if (!isFundingBeforeDeadline(expiredAt, Date.now())) {
             setError("현재보다 미래의 마감일을 선택해 주세요.");
+            return;
+        }
+
+        if (messageTooLong) {
+            setError("메시지는 500자 이하여야 합니다.");
             return;
         }
 
@@ -284,12 +291,18 @@ function FundingCreateForm() {
                         </p>
                         <textarea
                             id="message"
+                            aria-describedby="message-length"
+                            aria-invalid={messageTooLong}
                             rows={4}
                             value={message}
                             onChange={(e) => setMessage(e.target.value)}
                             placeholder={"이번 생일에는 이 선물을 받고 싶어요! 🎂\n조금씩 마음을 보태주세요."}
                             className="w-full resize-none rounded-2xl border border-[#e5e7eb] bg-[#f7f8fa] px-4 py-4 text-sm leading-7 text-[#20232b] outline-none transition-colors placeholder:text-[#9296a1] focus:border-[#606472] focus:bg-white focus:ring-2 focus:ring-[#606472]/10"
                         />
+                        <p id="message-length" className={messageTooLong ? "mt-2 text-sm text-red-600" : "mt-2 text-sm text-gray-500"}>
+                            {codePointLength(message)} / {FUNDING_MESSAGE_LIMIT}
+                            {messageTooLong && " · 메시지는 500자 이하여야 합니다."}
+                        </p>
                     </section>
 
                     <div className="mb-8 rounded-2xl bg-gray-50 p-5">
@@ -319,7 +332,7 @@ function FundingCreateForm() {
 
                     <button
                         type="submit"
-                        disabled={loading || productLoading || !product}
+                        disabled={loading || productLoading || !product || messageTooLong}
                         className="flex min-h-14 w-full items-center justify-center rounded-2xl bg-[#606472] px-5 py-4 text-center text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:bg-[#4f5360] hover:shadow-md active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#606472] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-[#606472] disabled:hover:shadow-sm disabled:active:scale-100"
                     >
                         {loading ? "펀딩 생성 중..." : "🎁 공동 선물 만들기"}

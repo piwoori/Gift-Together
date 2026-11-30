@@ -91,6 +91,11 @@ public class FundingService {
         User user = userRepository.findById(userId)
                 .orElseThrow(FundingNotFoundException::new);
 
+        String message = request.message();
+        if (message != null && message.codePointCount(0, message.length()) > 500) {
+            throw new BadRequestException("메시지는 500자 이하여야 합니다.");
+        }
+
         boolean exists = wishlistItemRepository
                 .existsByUserIdAndProductId(userId, request.productId());
 

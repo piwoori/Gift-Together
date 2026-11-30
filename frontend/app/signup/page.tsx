@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { signup } from "@/lib/auth";
+import { codePointLength, EMAIL_CODE_POINT_LIMIT, signupInputError } from "@/lib/input-validation";
 
 export default function SignupPage() {
     const router = useRouter();
@@ -19,13 +20,9 @@ export default function SignupPage() {
         event.preventDefault();
         setError("");
 
-        if (password !== passwordConfirm) {
-            setError("비밀번호가 일치하지 않습니다.");
-            return;
-        }
-
-        if (password.length < 8) {
-            setError("비밀번호는 8자 이상 입력해 주세요.");
+        const validationError = signupInputError(nickname, password, passwordConfirm);
+        if (validationError) {
+            setError(validationError);
             return;
         }
 
@@ -85,6 +82,7 @@ export default function SignupPage() {
                     <input
                         id="email"
                         type="email"
+                        aria-describedby="email-length"
                         value={email}
                         onChange={(event) => setEmail(event.target.value)}
                         placeholder="example@email.com"
@@ -92,6 +90,11 @@ export default function SignupPage() {
                         required
                         className="w-full rounded-lg border p-3"
                     />
+                    <p id="email-length" className="mt-1 text-sm text-gray-500">
+                        {codePointLength(email.trim()) > EMAIL_CODE_POINT_LIMIT
+                            ? "입력한 이메일이 100자를 넘습니다. 서버가 정규화한 주소를 기준으로 확인합니다."
+                            : "이메일은 서버에서 정규화한 뒤 최대 100자까지 허용됩니다."}
+                    </p>
                 </div>
 
                 <div>
