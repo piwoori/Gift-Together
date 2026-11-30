@@ -128,6 +128,13 @@ export async function signup(
         throw new Error("이미 가입된 이메일입니다.");
     }
 
+    if (response.status === 400) {
+        const error = await response.json().catch(() => null);
+        if (error?.code === "BAD_REQUEST" && typeof error.message === "string") {
+            throw new Error(error.message);
+        }
+    }
+
     if (!response.ok) {
         throw new Error("회원가입에 실패했습니다. 입력 정보를 확인해 주세요.");
     }
