@@ -35,7 +35,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Import;
+import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -61,8 +66,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 
 @Testcontainers
+@Import(ManualSchedulingTestConfig.class)
 @SpringBootTest(properties = "spring.sql.init.mode=never")
 class FundingDeadlinePostgresTest {
 
@@ -78,18 +88,23 @@ class FundingDeadlinePostgresTest {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.flyway.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.flyway.user", POSTGRES::getUsername);
+        registry.add("spring.flyway.password", POSTGRES::getPassword);
     }
 
     @MockitoBean
     Clock clock;
-    @MockitoBean
+    @Autowired
     FundingExpirationScheduler scheduler;
+    @Autowired
+    ApplicationContext context;
 
     @Autowired
     FundingService fundingService;
     @Autowired
     ContributionService contributionService;
-    @Autowired
+    @MockitoSpyBean
     FundingRepository fundings;
     @Autowired
     ContributionRepository contributions;
@@ -104,7 +119,7 @@ class FundingDeadlinePostgresTest {
     @Autowired
     JdbcTemplate jdbc;
 
-    @Autowired
+    @MockitoSpyBean
     WalletService walletService;
     @Autowired
     WalletRepository wallets;
@@ -252,6 +267,21 @@ class FundingDeadlinePostgresTest {
         assertSingleCredit(1_000L, 1_000L);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void serializesExpirationAndParticipationOnTheFundingLock(boolean participationFirst) throws Exception {
+        addContribution();
+        if (participationFirst) {
+            runWhileFirstTransactionIsOpen(this::addContribution, () -> expire(funding));
+            assertSingleCredit(2_000L, 2_000L);
+        } else {
+            currentTime.set(DEADLINE_UTC);
+            runWhileFirstTransactionIsOpen(() -> expire(funding), () ->
+                    assertThatThrownBy(this::addContribution).isInstanceOf(ConflictException.class));
+            assertSingleCredit(1_000L, 1_000L);
+        }
+    }
+
     @Test
     void rollsBackFundingWalletAndLedgerAfterFlushedCreditFails() {
         createWallet(5_000L);
@@ -272,6 +302,106 @@ class FundingDeadlinePostgresTest {
 
         expire(funding);
         assertSingleCredit(6_000L, 1_000L);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rollsBackOnRuntimeFailureAfterStatusChangeOrLedgerWrite(boolean afterCredit) {
+        addContribution();
+        createWallet(5_000L);
+        var failure = new IllegalStateException("test expiration failure");
+        doAnswer(invocation -> {
+            Funding target = invocation.getArgument(0);
+            assertThat(target.getStatus()).isEqualTo(FundingStatus.EXPIRED);
+            if (afterCredit) {
+                invocation.callRealMethod();
+                fundings.flush();
+                assertSingleCredit(6_000L, 1_000L);
+            }
+            throw failure;
+        }).when(AopTestUtils.<WalletService>getUltimateTargetObject(walletService))
+                .creditExpiredFunding(any(Funding.class), eq(1_000L));
+
+        assertThatThrownBy(() -> expire(funding)).isSameAs(failure);
+        Wallet wallet = assertWalletBalance(5_000L);
+        assertThat(walletTransactions.findAllByWalletIdOrderByCreatedAtDesc(wallet.getId())).isEmpty();
+        assertThat(fundings.findById(funding.getId()).orElseThrow().getStatus()).isEqualTo(FundingStatus.OPEN);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void isolatesSqlOrDeferredCommitRejectionAndRetriesInTheNextRun(boolean deferred) {
+        assertThat(context.getBeansOfType(ScheduledAnnotationBeanPostProcessor.class)).isEmpty();
+        Instant deadline = DEADLINE_UTC.minusSeconds(300);
+        LocalDateTime deadlineSeoul = DEADLINE_SEOUL.minusMinutes(5);
+        currentTime.set(deadline.minusSeconds(1));
+        Product product = products.save(new Product("expiry isolation", 100_000L, null));
+        Funding a = fundings.save(new Funding(receiver, product, deadlineSeoul, "A"));
+        Funding b = fundings.save(new Funding(receiver, product, deadlineSeoul, "B"));
+        Funding c = fundings.save(new Funding(receiver, product, deadlineSeoul, "C"));
+        contributeForExpiration(a, 30_000L);
+        contributeForExpiration(b, 20_000L);
+        contributeForExpiration(c, 50_000L);
+        var ordered = List.of(a, b, c);
+        // Control only the first candidate list; later runs execute the actual query.
+        doReturn(ordered).when(fundings)
+                .findAllByStatusAndExpiredAtLessThanEqual(FundingStatus.OPEN, deadlineSeoul);
+        Wallet existing = wallets.save(new Wallet(receiver));
+
+        jdbc.execute("""
+                CREATE FUNCTION reject_expiry_credit() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF TG_ARGV[0] = 'deferred' AND (
+                        (SELECT status FROM fundings WHERE id = NEW.funding_id) <> 'EXPIRED'
+                        OR (SELECT balance FROM wallets WHERE id = NEW.wallet_id) <>
+                            (SELECT sum(amount) FROM wallet_transactions WHERE wallet_id = NEW.wallet_id)
+                    ) THEN
+                        RAISE EXCEPTION 'test did not reach flushed expiry state';
+                    END IF;
+                    RAISE EXCEPTION 'test rejected expiry credit' USING ERRCODE = '23514';
+                END;
+                $$
+                """);
+        // Nondeferred rejects the INSERT statement; initially deferred runs at commit.
+        String trigger = deferred
+                ? "CREATE CONSTRAINT TRIGGER reject_expiry_credit AFTER INSERT ON wallet_transactions DEFERRABLE INITIALLY DEFERRED"
+                : "CREATE TRIGGER reject_expiry_credit AFTER INSERT ON wallet_transactions";
+        try {
+            jdbc.execute(trigger + " FOR EACH ROW WHEN (NEW.funding_id = " + b.getId() + ")"
+                    + " EXECUTE FUNCTION reject_expiry_credit('" + (deferred ? "deferred" : "immediate") + "')");
+            currentTime.set(deadline);
+            scheduler.expireFundings();
+            assertExpired(a);
+            assertExpired(c);
+            assertThat(fundings.findById(b.getId()).orElseThrow().getStatus()).isEqualTo(FundingStatus.OPEN);
+            assertWalletBalance(80_000L);
+            assertThat(walletTransactions.findAllByWalletIdOrderByCreatedAtDesc(existing.getId()))
+                    .extracting(entry -> entry.getFunding().getId(), WalletTransaction::getAmount)
+                    .containsExactlyInAnyOrder(tuple(a.getId(), 30_000L), tuple(c.getId(), 50_000L));
+            // Check the actual database exception separately from the scheduler's sanitized log.
+            assertThatThrownBy(() -> fundingService.expireFunding(b.getId(), deadlineSeoul))
+                    .hasStackTraceContaining("test rejected expiry credit");
+        } finally {
+            jdbc.execute("DROP TRIGGER IF EXISTS reject_expiry_credit ON wallet_transactions");
+            jdbc.execute("DROP FUNCTION reject_expiry_credit()");
+        }
+
+        currentTime.set(deadline.plusSeconds(60));
+        scheduler.expireFundings();
+        assertExpired(b);
+        assertWalletBalance(100_000L);
+        currentTime.set(deadline.plusSeconds(120));
+        scheduler.expireFundings();
+        assertWalletBalance(100_000L);
+        for (Funding target : ordered) assertExpired(target);
+        assertThat(walletTransactions.findAllByWalletIdOrderByCreatedAtDesc(existing.getId()))
+                .extracting(entry -> entry.getFunding().getId(), WalletTransaction::getAmount)
+                .containsExactlyInAnyOrder(tuple(a.getId(), 30_000L), tuple(b.getId(), 20_000L), tuple(c.getId(), 50_000L));
+    }
+
+    private void contributeForExpiration(Funding target, long amount) {
+        contributionService.contribute(target.getId(), contributor.getId(),
+                new ContributionCreateRequest(amount, false, false), null);
     }
 
     @Test

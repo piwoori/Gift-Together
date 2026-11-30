@@ -149,24 +149,28 @@ public class FundingService {
         }
     }
 
+    public enum ExpirationResult {
+        EXPIRED,
+        SKIPPED_ALREADY_EXPIRED
+    }
+
     @Transactional
-    public void expireFunding(Long fundingId, LocalDateTime now) {
+    public ExpirationResult expireFunding(Long fundingId, LocalDateTime now) {
 
         Funding funding = fundingRepository.findByIdWithLock(fundingId)
                 .orElseThrow(FundingNotFoundException::new);
 
         if (funding.getStatus() == FundingStatus.EXPIRED) {
-            return;
+            return ExpirationResult.SKIPPED_ALREADY_EXPIRED;
         }
 
         funding.expire(now);
 
         Long amount = funding.getCurrentAmount();
 
-        if (amount == 0) {
-            return;
+        if (amount != 0) {
+            walletService.creditExpiredFunding(funding, amount);
         }
-
-        walletService.creditExpiredFunding(funding, amount);
+        return ExpirationResult.EXPIRED;
     }
 }
