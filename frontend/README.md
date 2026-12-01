@@ -1,57 +1,38 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Gift Together 프런트엔드
 
-## Getting Started
+Next.js App Router는 가입·로그인, 위시리스트, 펀딩·참여 복구, 지갑 화면을 제공합니다. 잠금 파일 기준 Next.js 16.4.6, React 19.3.0, TypeScript 5.9.3, Tailwind CSS 4.3.3을 사용합니다. Next.js의 Node 엔진 하한은 20.9.0입니다. npm으로 잠금 파일을 사용하며, TypeScript 파일을 직접 가져오는 Node 테스트에는 타입 제거를 지원하는 런타임이 필요합니다.
 
-Development uses `http://127.0.0.1:8080` as the default backend origin. Set `BACKEND_BASE_URL` in the shell or a private `.env.local` file to override it. See [.env.example](.env.example).
+## 개발과 프로덕션 실행
 
-```bash
+프런트엔드 디렉터리에서 실행합니다. 먼저 [격리 백엔드](../docs/operations.md)를 준비합니다.
+
+```sh
 npm ci
 npm run dev -- --hostname 127.0.0.1
 ```
 
-Production requires the same server-only `BACKEND_BASE_URL` at build and start. Startup verifies the built API rewrite against the runtime origin and fails if they differ. Rebuild when the backend origin changes. Browser requests continue to use relative `/api/...` paths. Do not put DB credentials or JWT secrets in frontend environment files.
+개발 기본 백엔드는 `http://127.0.0.1:8080`입니다. 다른 주소를 쓸 때는 셸 또는 비공개 로컬 설정에 서버 전용 `BACKEND_BASE_URL`을 지정합니다. 브라우저는 상대 `/api/...`로 접근하고 Next.js rewrite를 거칩니다. 펀딩 상세 SSR은 같은 origin 설정으로 백엔드를 직접 읽습니다. 실제 자격 증명은 프런트엔드에 주입하지 않습니다.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+```sh
+export BACKEND_BASE_URL=http://127.0.0.1:18080
+npm run build -- --webpack
+npm run start -- --hostname 127.0.0.1
+```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+위 포트는 예시입니다. 실제 격리 백엔드 포트와 일치시킵니다. 프로덕션 시작 시 빌드 manifest의 rewrite와 런타임 설정을 대조하며, 확인할 수 없거나 불일치하면 시작을 거부합니다. 주소를 바꾸면 다시 빌드합니다. [환경 예제](.env.example) · [Next.js 설정](next.config.ts)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## 세션과 참여 복구
 
-## Learn More
+JWT와 로그인별 세션 ID를 하나의 `localStorage` 레코드에 저장하고, 기존 JWT 단독 값은 변환합니다. 해당 요청의 세션이 현재 세션과 같을 때만 401로 인증 상태를 해제합니다. 같은 탭은 인증 변경 이벤트, 다른 탭은 storage 이벤트로 동기화합니다. Web Locks가 지원되는 환경에서는 참여 탭의 쓰기·조건부 무효화를 직렬화하며 미지원 환경에서는 탭 간 원자성이 보장되지 않습니다. 로그인 복귀는 안전한 동일 출처 내부 경로만 허용하며 기본값은 `/fundings`입니다.
 
-To learn more about Next.js, take a look at the following resources:
+참여 시도는 전송 전에 사용자·펀딩 단위로 `sessionStorage`에 기록합니다. 이전 세션의 응답은 UI와 기록에 적용하지 않습니다. 미확정 결과에서는 같은 키·본문을 다시 보내거나 기존 결과를 조회합니다. 일반적으로 탭을 닫으면 해당 복구 저장소도 종료됩니다. 가입·로그인 429는 재시도 시간을 표시하며 자동 재전송하지 않습니다.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## 검증 명령
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```sh
+TZ=UTC node --test tests/*.test.mjs
+npm run lint
+./node_modules/.bin/tsc --noEmit --incremental false
+```
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
-
-### 인증 상태와 참여 복구
-
-로그인 성공마다 무작위 세션 ID를 만들고 JWT와 함께 같은 localStorage 키에 저장합니다.
-기존 JWT 단독 저장 값은 토큰을 유지하며 레코드로 전환합니다. 요청을 보낸 세션이
-현재 세션일 때만 401이 로그인 상태를 해제하고 로그인 페이지로 이동시킵니다. 같은
-탭은 인증 변경 이벤트로, 다른 탭은 storage 이벤트로 동기화합니다. Web Locks를 지원하는
-환경에서는 참여하는 탭의 인증 쓰기와 조건부 무효화가 직렬화됩니다. Web Locks가 없는
-브라우저에서는 같은 탭과 저장소에서 관찰 가능한 변경을 보호하며 탭 간 원자성은
-보장되지 않습니다.
-
-참여 응답은 요청 세션이 유효할 때만 화면과 복구 기록에 반영합니다. 미해결 기록은
-기존 사용자·펀딩 기준의 sessionStorage에 남으며 같은 계정으로 재로그인하면 기존
-요청 키와 본문을 복구할 수 있습니다. 로그인은 동일 출처의 내부 화면으로 복귀하며
-경로 검증에 실패하면 /fundings로 이동합니다. 가입·로그인에서 429는 재시도 안내를
-표시하며 자동으로 다시 보내지 않습니다.
-
-격리 검증에서는 루프백 모의 HTTP 서버를 대상으로 rewrite 동작을 확인합니다.
-운영에서는 신뢰된 외부 인그레스가 출처 헤더를 재작성하고 Next.js 직접 접근을
-제한해야 합니다. 자세한 계약은 [루트 README](../README.md)의 인증 요청 제한과 프록시
-설정을 참조하세요. 프런트엔드 검증은
-`TZ=UTC node --test tests/*.test.mjs`, `npm run lint`,
-`./node_modules/.bin/tsc --noEmit --incremental false`,
-격리용 BACKEND_BASE_URL을 지정한 `npm run build -- --webpack`을 사용합니다.
+[아키텍처](../docs/architecture.md) · [API](../docs/api.md) · [테스트와 증거](../docs/testing.md) · [프록시와 운영](../docs/operations.md)
